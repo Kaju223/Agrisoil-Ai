@@ -5,7 +5,8 @@ import {
   FlaskConical, Bell, Globe, User, Camera, FileImage, Trash2, Activity,
   BarChart3, CheckCircle, CloudUpload, Droplets, Wheat, BookOpen,
   Calculator, MessageCircle, FileText, ChevronDown, ArrowRight, X,
-  Download, ExternalLink, AlertTriangle, ShieldCheck, Layers, Eye, Volume2, Plus
+  Download, ExternalLink, AlertTriangle, ShieldCheck, Layers, Eye, Volume2, Plus,
+  Mic, MicOff
 } from 'lucide-react';
 
 const UI_TEXT = {
@@ -227,6 +228,44 @@ const UI_TEXT = {
   }
 };
 
+const CROP_NAME_MAP = {
+  hi: {
+    Rice: 'धान (Rice)',
+    Paddy: 'धान (Paddy)',
+    Wheat: 'गेहूं (Wheat)',
+    Mustard: 'सरसों (Mustard)',
+    Chickpea: 'चना (Chickpea)'
+  },
+  kn: {
+    Rice: 'ಅಕ್ಕಿ (Rice)',
+    Paddy: 'ಭತ್ತ (Paddy)',
+    Wheat: 'ಗೋಧಿ (Wheat)',
+    Mustard: 'ಸಾಸಿವೆ (Mustard)',
+    Chickpea: 'ಕಡಲೆ (Chickpea)'
+  }
+};
+
+const DASH_ADVISORY_TIPS = {
+  en: [
+    'Add organic manure or compost to support soil structure.',
+    'Use fertilizer based on a verified soil test report.',
+    'Maintain suitable soil moisture for your crop.',
+    'Test soil periodically to monitor changes.'
+  ],
+  hi: [
+    'मिट्टी की संरचना सुधारने के लिए जैविक खाद या कम्पोस्ट मिलाएं।',
+    'सत्यापित मिट्टी जांच रिपोर्ट के आधार पर ही उर्वरक डालें।',
+    'अपनी फसल के लिए मिट्टी की उचित नमी बनाए रखें।',
+    'बदलावों पर नज़र रखने के लिए समय-समय पर मिट्टी की जांच करें।'
+  ],
+  kn: [
+    'ಮಣ್ಣಿನ ರಚನೆಯನ್ನು ಸುಧಾರಿಸಲು ಸಾವಯವ ಗೊಬ್ಬರ ಅಥವಾ ಕಾಂಪೋಸ್ಟ್ ಸೇರಿಸಿ.',
+    'ದೃಢೀಕೃತ ಮಣ್ಣಿನ ಪರೀಕ್ಷಾ ವರದಿಯ ಆಧಾರದ ಮೇಲೆ ಗೊಬ್ಬರ ಬಳಸಿ.',
+    'ನಿಮ್ಮ ಬೆಳೆಗೆ ಸೂಕ್ತವಾದ ಮಣ್ಣಿನ ತೇವಾಂಶವನ್ನು ಕಾಪಾಡಿಕೊಳ್ಳಿ.',
+    'ಬದಲಾವಣೆಗಳನ್ನು ಗಮನಿಸಲು ನಿಯಮಿತವಾಗಿ ಮಣ್ಣನ್ನು ಪರೀಕ್ಷಿಸಿ.'
+  ]
+};
+
 function downloadResultReport(record, farmerName = 'Farmer') {
   const dateStr = record.created_at
     ? new Date(record.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
@@ -415,6 +454,7 @@ function App() {
   };
 
   const [aiChatLang, setAiChatLang] = useState('en');
+  const [listening, setListening] = useState(false);
   const [aiChatInput, setAiChatInput] = useState('');
   const [aiMessages, setAiMessages] = useState([
     {
@@ -422,6 +462,31 @@ function App() {
       text: 'Namaste! Ask me any question about your soil health, fertilizer dosage, or suitable crops.'
     }
   ]);
+
+  const startVoiceInput = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setMessage('Voice input is not supported in this browser. Please use Google Chrome.');
+      return;
+    }
+    const recognition = new SpeechRecognition();
+    const langMap = { en: 'en-IN', hi: 'hi-IN', kn: 'kn-IN' };
+    recognition.lang = langMap[aiChatLang] || 'en-IN';
+    recognition.interimResults = false;
+
+    setListening(true);
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      setAiChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      setListening(false);
+    };
+    recognition.onerror = () => {
+      setListening(false);
+      setMessage('Could not capture voice. Please allow microphone access and try again.');
+    };
+    recognition.onend = () => setListening(false);
+    recognition.start();
+  };
 
   const [token, setToken] = useState(() => localStorage.getItem('agrisoil_token') || '');
   const [currentUser, setCurrentUser] = useState(() => {
@@ -602,6 +667,30 @@ function App() {
     } else {
       setSpeaking(false);
     }
+  };
+
+  const getLocalizedDiagnosisSpeech = (pred, topCrop) => {
+    const cropName = topCrop?.crop || 'Rice and Wheat';
+    if (lang === 'hi') {
+      return `पहचानी गई मिट्टी: ${pred.soil_type}। मिट्टी स्वास्थ्य स्कोर ${pred.soil_health_score} में से 100 है। मुख्य निष्कर्ष: ${pred.deficiency_diagnosis}। सर्वश्रेष्ठ फसल सुझाव: ${cropName}।`;
+    }
+    if (lang === 'kn') {
+      return `ಗುರುತಿಸಲಾದ ಮಣ್ಣು: ${pred.soil_type}. ಮಣ್ಣಿನ ಆರೋಗ್ಯ ಅಂಕ 100 ಕ್ಕೆ ${pred.soil_health_score}. ಪ್ರಮುಖ ಫಲಿತಾಂಶ: ${pred.deficiency_diagnosis}. ಶಿಫಾರಸು ಮಾಡಲಾದ ಬೆಳೆ: ${cropName}.`;
+    }
+    return `Detected ${pred.soil_type}. Soil health score is ${pred.soil_health_score} out of 100. Diagnosis: ${pred.deficiency_diagnosis}. Top recommended crop is ${cropName}.`;
+  };
+
+  const getLocalizedCropSpeech = (topCrop, firstFert) => {
+    const cropName = topCrop?.crop || 'Rice and Wheat';
+    const fertForm = firstFert?.formulation || 'balanced NPK';
+    const fertDose = firstFert?.dosage || 'recommended dosage';
+    if (lang === 'hi') {
+      return `सर्वश्रेष्ठ अनुशंसित फसल ${cropName} है, जो ${topCrop?.match_percentage || 90} प्रतिशत उपयुक्त है। उर्वरक सलाह: ${fertForm} की ${fertDose} मात्रा का उपयोग करें।`;
+    }
+    if (lang === 'kn') {
+      return `ಪ್ರಮುಖ ಶಿಫಾರಸು ಬೆಳೆ ${cropName}, ಇದು ಶೇಕಡಾ ${topCrop?.match_percentage || 90} ಸೂಕ್ತವಾಗಿದೆ. ಗೊಬ್ಬರ ಸಲಹೆ: ${fertForm} ಅನ್ನು ${fertDose} ಪ್ರಮಾಣದಲ್ಲಿ ಬಳಸಿ.`;
+    }
+    return `Top recommended crop is ${cropName} with ${topCrop?.match_percentage || 90} percent match. Apply ${fertForm} at ${fertDose}.`;
   };
 
   const loadFarmFields = async () => {
@@ -967,27 +1056,39 @@ function App() {
     if (!q) return;
     const soilName = soilPrediction?.soil_type || latestRecord?.soil_type || 'Alluvial Soil';
     const diagText = soilPrediction?.deficiency_diagnosis || 'Optimal / Balanced';
+    const ql = q.toLowerCase();
 
-    let reply =
-      aiChatLang === 'hi'
-        ? `आपकी ${soilName} (${diagText}) के लिए संतुलित NPK खाद स्प्लिट डोज़ में दें और 28–35% मिट्टी की नमी बनाए रखें।`
-        : `For your ${soilName} (${diagText}), apply balanced NPK fertilizer in split doses and maintain 28–35% soil moisture.`;
-
-    if (q.toLowerCase().includes('phosphorus')) {
-      reply =
-        aiChatLang === 'hi'
-          ? 'फॉस्फोरस (P) की कमी दूर करने के लिए बुवाई के समय 35–45 kg/hectare DAP और गोबर की खाद मिलाएं।'
-          : 'To fix Phosphorus (P) deficiency, apply DAP at 35–45 kg/hectare during basal sowing along with well-rotted farmyard manure.';
-    } else if (q.toLowerCase().includes('nitrogen')) {
-      reply =
-        aiChatLang === 'hi'
-          ? 'नाइट्रोजन (N) की कमी के लिए यूरिया को 45 kg/hectare की दर से 3 स्प्लिट डोज़ में डालें।'
-          : 'For Nitrogen (N) deficiency, apply Urea at 45 kg/hectare in 3 split doses (basal, tillering, and panicle initiation).';
-    } else if (q.toLowerCase().includes('organic')) {
-      reply =
-        aiChatLang === 'hi'
-          ? 'ऑर्गेनिक मैटर बढ़ाने के लिए खेत में 5–7 टन/हेक्टेयर वर्मीकम्पोस्ट या FYM मिलाएं।'
-          : 'To improve soil organic matter naturally, incorporate 5–7 Tons/hectare of vermicompost or FYM before tillage.';
+    let reply = '';
+    if (aiChatLang === 'hi') {
+      if (ql.includes('phosphorus') || ql.includes('फॉस्फोरस')) {
+        reply = 'फॉस्फोरस (P) की कमी से जड़ों का विकास धीमा होता है। इसे दूर करने के लिए बुवाई के समय 35–45 kg/hectare DAP और गोबर की खाद (FYM) मिट्टी में मिलाएं।';
+      } else if (ql.includes('nitrogen') || ql.includes('नाइट्रोजन')) {
+        reply = 'नाइट्रोजन (N) की कमी से पत्तियां पीली पड़ती हैं। यूरिया (46% N) को 45 kg/hectare की दर से 3 बार (बुवाई, कल्ले निकलते समय, और बाली बनते समय) डालें।';
+      } else if (ql.includes('organic') || ql.includes('जैविक') || ql.includes('गोबर')) {
+        reply = 'मिट्टी की उपजाऊ शक्ति बढ़ाने के लिए जुताई से पहले 5–7 टन/हेक्टेयर वर्मीकम्पोस्ट या अच्छी सड़ी गोबर की खाद मिलाएं।';
+      } else {
+        reply = `आपकी ${soilName} (${diagText}) के लिए संतुलित NPK खाद स्प्लिट डोज़ में दें और 28–35% मिट्टी की नमी बनाए रखें। बेहतर उपज के लिए फसल चक्र में दलहनी फसलें शामिल करें।`;
+      }
+    } else if (aiChatLang === 'kn') {
+      if (ql.includes('phosphorus') || ql.includes('ರಂಜಕ')) {
+        reply = 'ರಂಜಕ (P) ಕೊರತೆಯಿಂದ ಬೇರಿನ ಬೆಳವಣಿಗೆ ಕುಂಠಿತವಾಗುತ್ತದೆ. ಬಿತ್ತನೆ ಸಮಯದಲ್ಲಿ 35–45 kg/hectare DAP ಮತ್ತು ಕೊಟ್ಟಿಗೆ ಗೊಬ್ಬರವನ್ನು ಮಣ್ಣಿಗೆ ಸೇರಿಸಿ.';
+      } else if (ql.includes('nitrogen') || ql.includes('ಸಾರಜನಕ')) {
+        reply = 'ಸಾರಜನಕ (N) ಕೊರತೆಯಿಂದ ಎಲೆಗಳು ಹಳದಿ ಬಣ್ಣಕ್ಕೆ ತಿರುಗುತ್ತವೆ. ಯೂರಿಯಾವನ್ನು 45 kg/hectare ಪ್ರಮಾಣದಲ್ಲಿ 3 ಹಂತಗಳಲ್ಲಿ (ಬಿತ್ತನೆ, ಮೊಳಕೆ, ಹೂಬಿಡುವ ಸಮಯ) ನೀಡಿ.';
+      } else if (ql.includes('organic') || ql.includes('ಸಾವಯವ')) {
+        reply = 'ಮಣ್ಣಿನ ಫಲವತ್ತತೆಯನ್ನು ಹೆಚ್ಚಿಸಲು ಉಳುಮೆ ಮಾಡುವ ಮೊದಲು 5–7 ಟನ್/ಹೆಕ್ಟೇರ್ ಎರೆಹುಳು ಗೊಬ್ಬರ ಅಥವಾ ಸಾವಯವ ಗೊಬ್ಬರವನ್ನು ಸೇರಿಸಿ.';
+      } else {
+        reply = `ನಿಮ್ಮ ${soilName} (${diagText}) ಮಣ್ಣಿಗೆ ಸಮತೋಲಿತ NPK ಗೊಬ್ಬರವನ್ನು ಹಂತ ಹಂತವಾಗಿ ನೀಡಿ ಮತ್ತು 28–35% ತೇವಾಂಶವನ್ನು ಕಾಪಾಡಿಕೊಳ್ಳಿ.`;
+      }
+    } else {
+      if (ql.includes('phosphorus')) {
+        reply = 'Phosphorus (P) deficiency slows root growth. Apply DAP at 35–45 kg/hectare during basal sowing along with well-rotted FYM.';
+      } else if (ql.includes('nitrogen')) {
+        reply = 'Nitrogen (N) deficiency causes yellowing of leaves. Apply Urea at 45 kg/hectare in 3 split doses (basal, tillering, and panicle initiation).';
+      } else if (ql.includes('organic')) {
+        reply = 'To boost soil organic matter and moisture retention, incorporate 5–7 Tons/hectare of vermicompost or FYM 15 days before sowing.';
+      } else {
+        reply = `For your ${soilName} (${diagText}), apply balanced NPK fertilizer in split doses and maintain 28–35% soil moisture. Consider rotating with pulses next season.`;
+      }
     }
 
     setAiMessages((prev) => [...prev, { sender: 'user', text: q }, { sender: 'ai', text: reply }]);
@@ -1118,6 +1219,7 @@ function App() {
                 const nextLang = lang === 'en' ? 'hi' : lang === 'hi' ? 'kn' : 'en';
                 const updated = { ...settingsState, primaryLanguage: nextLang };
                 setSettingsState(updated);
+                setAiChatLang(nextLang);
                 localStorage.setItem('agrisoil_settings', JSON.stringify(updated));
               }}
             >
@@ -1210,22 +1312,21 @@ function App() {
                     <div key={c.crop} style={cropCardStyle}>
                       <img src={getCropImg(c.crop)} alt={c.crop} style={cropImageStyle} />
                       <b style={{ display: 'block', padding: '10px 8px', textAlign: 'center', color: '#294b32', fontSize: '12.5px' }}>
-                        {c.crop.split(' ')[0]} ({c.match_percentage}%)
+                        {CROP_NAME_MAP[lang]?.[c.crop.split(' ')[0]] || c.crop.split(' ')[0]} ({c.match_percentage}%)
                       </b>
                     </div>
                   ))}
                 </div>
-                <p className="muted-note">Crop suggestions will be based on soil readings and location.</p>
+                <p className="muted-note">{t('welcomeDesc')}</p>
                 <button className="outline-action" type="button" onClick={() => setActivePage('soil-analysis')}>{t('analyzeSoilNow')} <ArrowRight /></button>
               </article>
 
               <article className="panel">
                 <div className="panel-heading"><Activity /><h3>{t('aiAdvisory')}</h3></div>
                 <div className="advisory-list">
-                  <p><CheckCircle /> Add organic manure or compost to support soil structure.</p>
-                  <p><CheckCircle /> Use fertilizer based on a verified soil test report.</p>
-                  <p><CheckCircle /> Maintain suitable soil moisture for your crop.</p>
-                  <p><CheckCircle /> Test soil periodically to monitor changes.</p>
+                  {(DASH_ADVISORY_TIPS[lang] || DASH_ADVISORY_TIPS.en).map((tip, i) => (
+                    <p key={i}><CheckCircle /> {tip}</p>
+                  ))}
                 </div>
               </article>
 
@@ -1490,11 +1591,7 @@ function App() {
                     type="button"
                     className="action-button secondary-action"
                     disabled={speaking}
-                    onClick={() =>
-                      speakAdvisoryText(
-                        `Detected ${soilPrediction.soil_type}. Soil health score is ${soilPrediction.soil_health_score} out of 100. Diagnosis: ${soilPrediction.deficiency_diagnosis}. Top recommended crop is ${rankedCrops[0]?.crop || 'Rice and Wheat'}.`
-                      )
-                    }
+                    onClick={() => speakAdvisoryText(getLocalizedDiagnosisSpeech(soilPrediction, rankedCrops[0]), lang)}
                   >
                     <Volume2 size={16} /> {speaking ? t('speaking') : t('listenAdvisory')}
                   </button>
@@ -1520,11 +1617,7 @@ function App() {
                   type="button"
                   className="action-button secondary-action"
                   disabled={speaking}
-                  onClick={() =>
-                    speakAdvisoryText(
-                      `Top recommended crop is ${rankedCrops[0].crop} with ${rankedCrops[0].match_percentage} percent match. Apply ${fertilizerPlan[0]?.formulation || 'balanced NPK'} at ${fertilizerPlan[0]?.dosage || 'recommended dosage'}.`
-                    )
-                  }
+                  onClick={() => speakAdvisoryText(getLocalizedCropSpeech(rankedCrops[0], fertilizerPlan[0]), lang)}
                 >
                   <Volume2 size={15} /> {speaking ? t('speaking') : t('listenAdvisory')}
                 </button>
@@ -1862,13 +1955,14 @@ function App() {
               <div>
                 <h2 style={{ margin: 0, fontSize: '20px', color: '#1b4328' }}>{t('aiAssistantTitle')}</h2>
                 <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>
-                  Ask farming, fertilizer dosage, or soil health questions in English or Hindi
+                  Ask farming, fertilizer dosage, or soil health questions in English, Hindi, or Kannada
                 </p>
               </div>
 
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" className={aiChatLang === 'en' ? 'action-button' : 'action-button secondary-action'} style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setAiChatLang('en')}>English</button>
                 <button type="button" className={aiChatLang === 'hi' ? 'action-button' : 'action-button secondary-action'} style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setAiChatLang('hi')}>हिन्दी / Hinglish</button>
+                <button type="button" className={aiChatLang === 'kn' ? 'action-button' : 'action-button secondary-action'} style={{ padding: '7px 14px', fontSize: '12px' }} onClick={() => setAiChatLang('kn')}>ಕನ್ನಡ</button>
               </div>
             </div>
 
@@ -1931,7 +2025,7 @@ function App() {
                         cursor: 'pointer'
                       }}
                     >
-                      <Volume2 size={13} /> {t('listenAdvisory')}
+                      <Volume2 size={13} /> {speaking ? t('speaking') : t('listenAdvisory')}
                     </button>
                   </div>
 
@@ -1962,9 +2056,33 @@ function App() {
                     value={aiChatInput}
                     onChange={(e) => setAiChatInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleAiChatSend()}
-                    placeholder="Ask about your soil, crops, or fertilizer..."
+                    placeholder={
+                      aiChatLang === 'hi'
+                        ? 'अपनी मिट्टी, फसल या खाद के बारे में पूछें...'
+                        : aiChatLang === 'kn'
+                        ? 'ನಿಮ್ಮ ಮಣ್ಣು, ಬೆಳೆ ಅಥವಾ ಗೊಬ್ಬರದ ಬಗ್ಗೆ ಕೇಳಿ...'
+                        : 'Ask about your soil, crops, or fertilizer...'
+                    }
                     style={{ flex: 1, padding: '10px 12px', borderRadius: '10px', border: '1px solid #dce5d8', fontSize: '12.5px' }}
                   />
+                  <button
+                    type="button"
+                    onClick={startVoiceInput}
+                    title="Speak your question"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '0 12px',
+                      borderRadius: '10px',
+                      border: listening ? '1px solid #dc2626' : '1px solid #dce5d8',
+                      background: listening ? '#fef2f2' : '#f8faf7',
+                      color: listening ? '#dc2626' : '#237a3b',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {listening ? <MicOff size={18} /> : <Mic size={18} />}
+                  </button>
                   <button type="button" className="action-button" onClick={() => handleAiChatSend()}>{t('send')} <ArrowRight size={14} /></button>
                 </div>
               </article>
@@ -2200,7 +2318,10 @@ function App() {
                       <button
                         key={langOpt.id}
                         type="button"
-                        onClick={() => updateSetting('primaryLanguage', langOpt.id)}
+                        onClick={() => {
+                          updateSetting('primaryLanguage', langOpt.id);
+                          setAiChatLang(langOpt.id);
+                        }}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
