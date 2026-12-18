@@ -135,6 +135,14 @@ class SpeakAdvisoryRequest(BaseModel):
     language_code: str = Field(default="hi-IN")
 
 
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    language: str = Field(default="en")
+    soil_type: str = Field(default="Alluvial Soil")
+    health_score: str = Field(default="N/A")
+    diagnosis: str = Field(default="Optimal / Balanced")
+
+
 @app.get("/")
 def home():
     return {"message": "AgriSoil AI Backend is running"}
@@ -490,3 +498,43 @@ def speak_advisory(
             "audio_base64": None,
             "message": f"Sarvam TTS fallback: {str(err)}",
         }
+
+
+@app.post("/api/chat")
+def ai_farmer_chat(
+    data: ChatRequest,
+    current_user: User = Depends(get_current_user),
+):
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not set on server.")
+
+    lang_name = "Hindi" if data.language == "hi" else "Kannada" if data.language == "kn" else "English"
+    system_prompt = (
+        f"You are AgriSoil AI, a helpful agricultural advisor for Indian farmers. "
+        f"Current field context: Soil Type={data.soil_type}, Soil Health Score={data.health_score}, "
+        f"Diagnosis={data.diagnosis}. "
+        f"Answer clearly, practically, and briefly (3-5 lines) strictly in {lang_name}."
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
+    payload = json.dumps({
+        "contents": [{
+            "parts": [{"text": f"{system_prompt}\n\nFarmer question: {data.message}"}]
+        }]
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+            reply = result["candidates"][0]["content"]["parts"][0]["text"]
+            return {"reply": reply}
+    except Exception as err:
+        raise HTTPException(status_code=502, detail=f"AI service error: {str(err)}")
