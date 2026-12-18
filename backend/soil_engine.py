@@ -5,26 +5,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import shap
-import tensorflow as tf
 from PIL import Image
-from tensorflow.keras.applications.resnet50 import preprocess_input
-from xgboost import XGBClassifier
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "models"
 RESNET_PATH = MODEL_DIR / "resnet50_soil_classifier.keras"
 CLASSES_PATH = MODEL_DIR / "class_names.json"
-
-resnet_model = (
-    tf.keras.models.load_model(
-        RESNET_PATH,
-        custom_objects={"preprocess_input": preprocess_input},
-        safe_mode=False,
-    )
-    if RESNET_PATH.exists()
-    else None
-)
 
 class_names = (
     json.loads(CLASSES_PATH.read_text(encoding="utf-8"))
@@ -57,8 +43,56 @@ DEFICIENCY_LABELS = [
     "Potassium (K) Deficient",
 ]
 
+_tf = None
+_resnet_model = None
+_fast_infer_and_grad = None
+_resnet_attempted = False
 
-def _build_xgb_model():
+_xgb_model = None
+_shap_explainer = None
+
+
+def _get_tf_and_resnet():
+    global _tf, _resnet_model, _fast_infer_and_grad, _resnet_attempted
+    if _resnet_attempted:
+        return _tf, _resnet_model, _fast_infer_and_grad
+
+    _resnet_attempted = True
+    if not RESNET_PATH.exists():
+        return None, None, None
+
+    import tensorflow as tf
+    from tensorflow.keras.applications.resnet50 import preprocess_input
+
+    _tf = tf
+    _resnet_model = tf.keras.models.load_model(
+        RESNET_PATH,
+        custom_objects={"preprocess_input": preprocess_input},
+        safe_mode=False,
+    )
+
+    @tf.function(reduce_retracing=True)
+    def _infer_fn(img_tensor):
+        with tf.GradientTape() as tape:
+            tape.watch(img_tensor)
+            preds = _resnet_model(img_tensor, training=False)
+            idx = tf.argmax(preds[0])
+            top_score = preds[:, idx]
+        grads = tape.gradient(top_score, img_tensor)
+        return preds[0], idx, grads[0]
+
+    _fast_infer_and_grad = _infer_fn
+    return _tf, _resnet_model, _fast_infer_and_grad
+
+
+def _get_xgb_and_shap():
+    global _xgb_model, _shap_explainer
+    if _xgb_model is not None and _shap_explainer is not None:
+        return _xgb_model, _shap_explainer
+
+    import shap
+    from xgboost import XGBClassifier
+
     rng = np.random.default_rng(42)
     X, y = [], []
     for _ in range(500):
@@ -88,33 +122,14 @@ def _build_xgb_model():
         eval_metric="mlogloss",
     )
     clf.fit(np.array(X, dtype=np.float32), np.array(y))
-    return clf
 
-
-xgb_model = _build_xgb_model()
-shap_explainer = shap.TreeExplainer(xgb_model)
-
-if resnet_model is not None:
-
-    @tf.function(reduce_retracing=True)
-    def _fast_infer_and_grad(img_tensor):
-        with tf.GradientTape() as tape:
-            tape.watch(img_tensor)
-            preds = resnet_model(img_tensor, training=False)
-            idx = tf.argmax(preds[0])
-            top_score = preds[:, idx]
-        grads = tape.gradient(top_score, img_tensor)
-        return preds[0], idx, grads[0]
-
-    # Server start hote hi graph compile kar leta hai
-    _fast_infer_and_grad(tf.zeros((1, 224, 224, 3), dtype=tf.float32))
-else:
-    _fast_infer_and_grad = None
+    _xgb_model = clf
+    _shap_explainer = shap.TreeExplainer(_xgb_model)
+    return _xgb_model, _shap_explainer
 
 
 def preprocess_soil_image(image_bytes: bytes) -> np.ndarray:
     arr = np.frombuffer(image_bytes, np.uint8)
-    # Badi photo ko decode karte waqt hi fast downsample karta hai
     flag = (
         cv2.IMREAD_REDUCED_COLOR_2
         if len(image_bytes) > 600_000
@@ -162,11 +177,13 @@ def detect_visible_symptoms(
 
 
 def _predict_and_gradcam(rgb_224: np.ndarray) -> tuple[str, float, str]:
-    if _fast_infer_and_grad is not None:
+    tf, _, fast_infer_and_grad = _get_tf_and_resnet()
+
+    if fast_infer_and_grad is not None and tf is not None:
         img_tensor = tf.convert_to_tensor(
             np.expand_dims(rgb_224.astype(np.float32), axis=0)
         )
-        probs_t, idx_t, grads_t = _fast_infer_and_grad(img_tensor)
+        probs_t, idx_t, grads_t = fast_infer_and_grad(img_tensor)
         probs = probs_t.numpy()
         idx = int(idx_t.numpy())
         soil_type = class_names[idx] if idx < len(class_names) else "Alluvial Soil"
@@ -184,7 +201,11 @@ def _predict_and_gradcam(rgb_224: np.ndarray) -> tuple[str, float, str]:
     colored_rgb = cv2.cvtColor(colored, cv2.COLOR_BGR2RGB)
 
     overlay = cv2.addWeighted(rgb_224, 0.58, colored_rgb, 0.42, 0)
-    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR), [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+    ok, buf = cv2.imencode(
+        ".jpg",
+        cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR),
+        [int(cv2.IMWRITE_JPEG_QUALITY), 85],
+    )
     gradcam_b64 = (
         f"data:image/jpeg;base64,{base64.b64encode(buf.tobytes()).decode('utf-8')}"
         if ok
@@ -216,6 +237,7 @@ def run_hybrid_analysis(
     )
 
     if has_lab_data:
+        xgb_model, shap_explainer = _get_xgb_and_shap()
         features = np.array([[n, p, k, ph, om, moisture]], dtype=np.float32)
         tab_probs = xgb_model.predict_proba(features)[0]
         def_idx = int(np.argmax(tab_probs))
